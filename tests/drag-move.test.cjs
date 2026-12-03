@@ -15,10 +15,10 @@ test('drag files into a folder preserves reserved filename characters',()=>{cons
 test('selected folders cannot be dropped into themselves',()=>{const f=fixture();f.select([0,1]);f.events.dragstart(f.event(0));f.events.drop(f.event(1));assert.equal(f.moves.length,0)});
 test('multi-selection can move to parent and root has no parent target',()=>{const f=fixture('/nested');f.select([0,1]);f.events.dragstart(f.event(1));f.events.drop(f.event(0,true));assert.equal(f.moves[0].length,2);assert.equal(f.moves[0][0].targetDir,'%2F')});
 test('external desktop drags do not trigger moves',()=>{const f=fixture();f.events.drop(f.event(1));assert.equal(f.moves.length,0)});
-const moveSource=source.slice(source.indexOf('    function doMove(dragItems)'),source.indexOf('    function airSetFilesBusy'));
+const moveSource=source.slice(source.indexOf('    async function doMove(dragItems)'),source.indexOf('    function airSetFilesBusy'));
 async function overwrite(confirmed,folder=false,same=false){
  const calls=[];let reads=0;
- const context={Array,Set,decodeURIComponent,encodeURIComponent,$:()=>({addClass(){}}),getNameFromMeta:m=>m.slice(2),getTypeFromMeta:m=>m[0],airSetFilesBusy(){},airReloadFilesContent(){calls.push('reload')},checkMoveCopyItems:x=>x,airCurrentDir:()=>'%2Fsource',clearLoading(){},KTApp:{showPageLoading(){},hidePageLoading(){}},CheckExist:{fire:async()=>({data:[{name:'item',type:folder?'1':'2'}]})},ModalAlert:{fire:async()=>({isConfirmed:confirmed})},window:{AirI18n:{t:x=>x}},axios:{get:async url=>({data:url.includes('%2Ftarget')?[{meta:'2_existing-only'}]:(reads++===0?[{meta:'2_child'}]:[])}),delete:async url=>{assert.ok(url.includes('%2Fsource'));calls.push('remove-empty-source');return {data:{message:'task'}}},post:async()=>{calls.push('move');return {data:{message:'task'}}}},taskStatusWaiter:{wait:async()=>({status:200})},location:{reload(){calls.push('reload')}}};
+ const context={Array,Set,decodeURIComponent,encodeURIComponent,$:()=>({addClass(){},text(){},prop(){}}),getNameFromMeta:m=>m.slice(2),getTypeFromMeta:m=>m[0],airSetFilesBusy(){},airReloadFilesContent(){calls.push('reload')},checkMoveCopyItems:x=>x,airCurrentDir:()=>'%2Fsource',clearTimeout(){},setTimeout(){},clearLoading(){},KTApp:{showPageLoading(){},hidePageLoading(){}},CheckExist:{fire:async()=>({data:[{name:'item',type:folder?'1':'2'}]})},ModalAlert:{fire:async()=>({isConfirmed:confirmed})},window:{AirI18n:{t:x=>x}},axios:{get:async url=>({data:url.includes('%2Ftarget')?[{meta:'2_existing-only'}]:(reads++===0?[{meta:'2_child'}]:[])}),delete:async url=>{assert.ok(url.includes('%2Fsource'));calls.push('remove-empty-source');return {data:{message:'task'}}},post:async()=>{calls.push('move');return {data:{message:'task'}}}},taskStatusWaiter:{wait:async()=>({status:200})},location:{reload(){calls.push('reload')}}};
  vm.runInNewContext(moveSource,context);context.doMove([{targetDir:same?'%2Fsource':'%2Ftarget',sourceName:'item',targetName:'item'}]);
  await new Promise(resolve=>setImmediate(resolve));return calls;
 }
@@ -39,7 +39,27 @@ test('moving B into preloaded A updates A before the move finishes',async()=>{
  const targetTable={settings:()=>[{_bInitComplete:true}],ajax:{url:()=>'/web/client/dirs?path=%2FA'},clear(){destination=[];return this},rows:{add(rows){destination=rows;return {draw(){}}}}};
  const targetJQuery=()=>({DataTable:()=>targetTable});targetJQuery.fn={dataTable:{isDataTable:()=>true}};
  const parent={document:{body:owner,querySelectorAll:()=>[{contentWindow:{document:{body:owner},jQuery:targetJQuery}}]}};
- const $=()=>({addClass(){}});
- const ctx={Array,Set,URL,encodeURIComponent,decodeURIComponent,$,location:{origin:'http://nas'},document:{body:owner},window:{parent,AirNavigation:{cache:{clear(){}}}},fetch:async()=>({ok:true,json:async()=>[{meta:'2_B'}]}),airCurrentDir:()=>'%2F',checkMoveCopyItems:x=>x,clearLoading(){},airSetFilesBusy(){},airReloadFilesContent(){assert.equal(destination[0].meta,'2_B');finished=true},KTApp:{hidePageLoading(){}},CheckExist:{fire:async()=>({data:[]})},axios:{post:async()=>({data:{message:'task'}})},taskStatusWaiter:{wait:async()=>({status:200})}};
+ const $=()=>({addClass(){},text(){},prop(){}});
+ const ctx={Array,Set,URL,encodeURIComponent,decodeURIComponent,$,location:{origin:'http://nas'},document:{body:owner},AbortSignal,window:{AirI18n:{t:x=>x},parent,AirNavigation:{cache:{clear(){}}}},fetch:async()=>({ok:true,json:async()=>[{meta:'2_B'}]}),airCurrentDir:()=>'%2F',checkMoveCopyItems:x=>x,clearTimeout(){},setTimeout(){},clearLoading(){},airSetFilesBusy(){},airReloadFilesContent(){assert.equal(destination[0].meta,'2_B');finished=true},KTApp:{hidePageLoading(){}},CheckExist:{fire:async()=>({data:[]})},axios:{post:async()=>({data:{message:'task'}})},taskStatusWaiter:{wait:async()=>({status:200})}};
  vm.runInNewContext(moveSource,ctx);ctx.doMove([{targetDir:'%2FA',sourceName:'B',targetName:'B'}]);await new Promise(r=>setImmediate(r));assert.ok(finished);assert.equal(destination.length,1);
+});
+
+test('a single move shows status while its server task is pending and clears it on failure',async()=>{
+ let finishTask;
+ const visibility=[],labels=[],errors=[];
+ const $=selector=>({addClass(){},text(value){if(selector==='#air-move-status-text')labels.push(value)},prop(key,value){if(selector==='#air-move-status')visibility.push(value)}});
+ $.t=value=>value;
+ let dismiss;
+ const context={$,clearTimeout(){},setTimeout(callback){dismiss=callback},window:{AirI18n:{t:x=>x}},airCurrentDir:()=>'%2Fsource',checkMoveCopyItems:items=>items,airSetFilesBusy(){},airReloadFilesContent(){},CheckExist:{fire:async()=>({data:[]})},axios:{post:async()=>({data:{message:'task'}})},taskStatusWaiter:{wait:()=>new Promise(resolve=>{finishTask=resolve})},ModalAlert:{fire:options=>errors.push(options.text)}};
+ vm.runInNewContext(moveSource,context);
+ const pending=context.doMove([{targetDir:'%2Ftarget',sourceName:'文件.txt',targetName:'文件.txt'}]);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(visibility,[false]);
+ assert.equal(labels[0],'正在移动… 1/1 · 文件.txt');
+ finishTask({status:403});
+ await pending;
+ assert.equal(labels.at(-1),'移动未完成');
+ dismiss();
+ assert.deepEqual(visibility,[false,true]);
+ assert.deepEqual(errors,['fs.move.err_403']);
 });

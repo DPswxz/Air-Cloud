@@ -358,7 +358,7 @@ index 62d6f80..1fac0d6 100644
  			router.Get(webLogoutPath, s.handleWebAdminLogout)
  			router.With(s.refreshCookie, s.checkAuthRequirements, s.requireBuiltinLogin).Get(
 diff --git a/internal/httpd/webadmin.go b/internal/httpd/webadmin.go
-index cf063d6..91e17e6 100644
+index cf063d6..fdc4c4f 100644
 --- a/internal/httpd/webadmin.go
 +++ b/internal/httpd/webadmin.go
 @@ -30,6 +30,7 @@ import (
@@ -420,7 +420,17 @@ index cf063d6..91e17e6 100644
  }
  
  func (s *httpdServer) handleWebMaintenance(w http.ResponseWriter, r *http.Request) {
-@@ -4317,6 +4328,8 @@ func (s *httpdServer) handleWebConfigs(w http.ResponseWriter, r *http.Request) {
+@@ -3420,7 +3431,8 @@ func (s *httpdServer) handleWebAddUserGet(w http.ResponseWriter, r *http.Request
+ 		return
+ 	}
+ 	user := dataprovider.User{BaseUser: sdk.BaseUser{
+-		Status: 1,
++		Status:    1,
++		QuotaSize: nasRegistrationQuota(),
+ 		Permissions: map[string][]string{
+ 			"/": {dataprovider.PermAny},
+ 		}},
+@@ -4317,6 +4329,8 @@ func (s *httpdServer) handleWebConfigs(w http.ResponseWriter, r *http.Request) {
  	s.renderConfigsPage(w, r, configs, nil, 0)
  }
  
@@ -429,7 +439,7 @@ index cf063d6..91e17e6 100644
  func (s *httpdServer) handleWebConfigsPost(w http.ResponseWriter, r *http.Request) {
  	r.Body = http.MaxBytesReader(w, r.Body, maxRequestSize)
  	claims, err := jwt.FromContext(r.Context())
-@@ -4324,11 +4337,6 @@ func (s *httpdServer) handleWebConfigsPost(w http.ResponseWriter, r *http.Reques
+@@ -4324,11 +4338,6 @@ func (s *httpdServer) handleWebConfigsPost(w http.ResponseWriter, r *http.Reques
  		s.renderForbiddenPage(w, r, util.NewI18nError(errInvalidTokenClaims, util.I18nErrorInvalidToken))
  		return
  	}
@@ -441,7 +451,7 @@ index cf063d6..91e17e6 100644
  	err = r.ParseMultipartForm(maxRequestSize)
  	if err != nil {
  		s.renderBadRequestPage(w, r, util.NewI18nError(err, util.I18nErrorInvalidForm))
-@@ -4341,8 +4349,22 @@ func (s *httpdServer) handleWebConfigsPost(w http.ResponseWriter, r *http.Reques
+@@ -4341,8 +4350,22 @@ func (s *httpdServer) handleWebConfigsPost(w http.ResponseWriter, r *http.Reques
  		s.renderForbiddenPage(w, r, util.NewI18nError(err, util.I18nErrorInvalidCSRF))
  		return
  	}
@@ -465,7 +475,7 @@ index cf063d6..91e17e6 100644
  	case "sftp_submit":
  		configSection = 1
  		sftpConfigs := getSFTPConfigsFromPostFields(r)
-@@ -4380,6 +4402,10 @@ func (s *httpdServer) handleWebConfigsPost(w http.ResponseWriter, r *http.Reques
+@@ -4380,6 +4403,10 @@ func (s *httpdServer) handleWebConfigsPost(w http.ResponseWriter, r *http.Reques
  		s.renderConfigsPage(w, r, configs, err, configSection)
  		return
  	}

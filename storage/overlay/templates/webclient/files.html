@@ -176,6 +176,10 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             <span class="spinner-border w-15px h-15px text-muted align-middle me-2"></span>
             <span data-i18n="general.loading" class="text-gray-700">Loading...</span>
         </div>
+        <div id="air-move-status" class="alert alert-primary shadow-sm air-move-status" hidden>
+            <span class="spinner-border spinner-border-sm me-2" id="air-move-spinner" aria-hidden="true"></span>
+            <span id="air-move-status-text" role="status" aria-live="polite"></span>
+        </div>
         <div id="file_manager_list_container" class="d-none">
             <table id="file_manager_list" class="table align-middle table-row-dashed fs-6 gy-5">
                 <thead>
@@ -280,9 +284,7 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
     }
 
     var taskStatusWaiter = function () {
-        var promiseResolve;
-
-        function getTaskStatus(taskID, numErrors) {
+        function getTaskStatus(taskID, numErrors, resolve) {
             axios.get('{{.TasksURL}}'+"/"+encodeURIComponent(taskID),{
                 timeout: 15000,
                 headers: {
@@ -295,41 +297,37 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
                 let status = response.data.status;
                 if (status == 0){
                     setTimeout(function() {
-                        getTaskStatus(taskID, numErrors);
+                        getTaskStatus(taskID, numErrors, resolve);
                     }, 2500);
                 } else {
-                    promiseResolve({
+                    resolve({
                         status: status
                     });
                 }
             }).catch(function(error){
                 numErrors++;
                 if (numErrors >= 3){
-                    promiseResolve({
+                    resolve({
                         status: 0
                     });
                     return;
                 }
                 if (error && error.response && error.response.status == 404){
-                    promiseResolve({
+                    resolve({
                         status: 404
                     });
                     return;
                 }
                 setTimeout(function() {
-                    getTaskStatus(taskID, numErrors);
+                    getTaskStatus(taskID, numErrors, resolve);
                 }, 2500);
             });
         }
 
         return {
             wait: function(params){
-                setTimeout(function() {
-                    getTaskStatus(params.taskID, 0);
-                }, params.delay);
-
-                return new Promise(function(resolve, reject) {
-                    promiseResolve = resolve;
+                return new Promise(resolve => {
+                    setTimeout(() => getTaskStatus(params.taskID, 0, resolve), params.delay);
                 });
             }
         }
@@ -1495,15 +1493,19 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
         });
     }
 
-    function doMove(dragItems) {
+    async function doMove(dragItems) {
+        if (doMove.running) return;
         $('#errorMsg').addClass("d-none");
         let items = Array.isArray(dragItems) ? dragItems : getMoveOrCopyItems();
         if (items.length == 0){
             return;
         }
-        const sourceDirectory=decodeURIComponent(airCurrentDir()).replace(/\/$/,'');
+        const sourceDirectory=decodeURIComponent(airCurrentDir().replace(/\+/g, '%20')).replace(/\/$/,'');
         items=items.filter(item=>!(decodeURIComponent(item.targetDir).replace(/\/$/,'')===sourceDirectory&&item.sourceName===item.targetName));
-        if (!items.length) return;
+        if (!items.length) {
+            if (!Array.isArray(dragItems)) ModalAlert.fire({text: window.AirI18n.t('文件已在所选位置，请选择其他文件夹。'), icon: 'info'});
+            return;
+        }
         items = checkMoveCopyItems(items)
         if (items.length == 0){
             ModalAlert.fire({
@@ -1518,7 +1520,6 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
         }
 
         function showMoveError(status) {
-            airSetFilesBusy(false);
             let errorMessage = "";
             switch (status) {
                 case 400:
@@ -1543,7 +1544,6 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
             });
         }
 
-        let hasError = false;
         const mergeDirectories = new Set();
         async function runMoveTask(source,target) {
             const response=await axios.post('{{.FileActionsURL}}/move?path='+encodeURIComponent(source)+'&target='+encodeURIComponent(target),null,{
@@ -1574,136 +1574,82 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
             const result=await taskStatusWaiter.wait({taskID:response.data.message,delay:500});
             if(result.status!==200)throw {response:{status:result.status}};
         }
-        let index = 0;
-
-        clearLoading();
-
-        async function moveItem() {
-            if (index >= items.length || hasError){
-                KTApp.hidePageLoading();
-                window.AirNavigation?.cache.clear();
-                for(const directory of new Set(items.map(item=>item.targetDir))){
-                    try {
-                        const url='{{.DirsURL}}?path='+directory;
-                        const response=await fetch(url,{cache:'no-store',credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}});
-                        if(!response.ok)continue;
-                        const rows=await response.json();if(!Array.isArray(rows))continue;
-                        // Update the already-rendered destination, including hidden preloaded frames.
-                        const views=new Set([window]);
-                        try{views.add(window.parent);for(const frame of window.parent.document.querySelectorAll('iframe'))views.add(frame.contentWindow);}catch{}
-                        for(const view of views){try{
-                            if(view.document.body?.dataset.airOwner!==document.body.dataset.airOwner)continue;
-                            const $=view.jQuery;if(!$?.fn.dataTable.isDataTable('#file_manager_list'))continue;
-                            const table=$('#file_manager_list').DataTable(),state=table.settings()[0];
-                            if(!state._bInitComplete||(state.jqXHR&&state.jqXHR.readyState!==4))continue;
-                            const target=new URL(table.ajax.url(),location.origin);
-                            if((target.searchParams.get('path')||'/').replace(/\/$/,'')!==decodeURIComponent(directory).replace(/\/$/,''))continue;
-                            table.clear().rows.add(rows).draw(false);
-                        }catch{}}
-                    }catch{}
-                }
-                airReloadFilesContent();
-                return;
-            }
-            let item = items[index];
-            if (mergeDirectories.has(item.targetName)) {
-                try {
-                    await mergeMoveDirectory(decodeURIComponent(airCurrentDir()).replace(/\/$/,'')+'/'+item.sourceName,decodeURIComponent(item.targetDir).replace(/\/$/,'')+'/'+item.targetName);
-                    index++;moveItem();
-                } catch(error) {showMoveError(error?.response?.status||0);}
-                return;
-            }
-            let sourcePath = decodeURIComponent(airCurrentDir());
-            if (!sourcePath.endsWith('/')){
-                sourcePath+="/";
-            }
-            sourcePath+=item.sourceName;
-
-            let targetPath = decodeURIComponent(item.targetDir);
-            if (!targetPath.endsWith('/')){
-                targetPath+="/";
-            }
-            targetPath+=item.targetName;
-
-            if (items.length > 1) {
-                let info = $.t('fs.moving', {
-                    idx: index + 1,
-                    total: items.length
-                });
-                setLoadingText(info,`${sourcePath} => ${targetPath}`);
-            }
-            let path = '{{.FileActionsURL}}/move';
-            path+='?path='+airCurrentDir()+encodeURIComponent("/"+item.sourceName)+'&target='+item.targetDir+encodeURIComponent("/"+item.targetName);
-
-            axios.post(path, null, {
-                timeout: 15000,
-                headers: {
-                    'X-CSRF-TOKEN': '{{.CSRFToken}}'
-                },
-                validateStatus: function (status) {
-                    return status == 202;
-                }
-            }).then(function (response) {
-                taskStatusWaiter.wait({
-                    taskID: response.data.message,
-                    delay: 500
-                }).then((result) => {
-                    index++;
-                    if (result.status != 200){
-                        hasError = true;
-                        showMoveError(result.status);
-                    }
-                    moveItem();
-                });
-            }).catch(function (error) {
-                index++;
-                hasError = true;
-                let status = 0;
-                if (error && error.response) {
-                    status = error.response.status;
-                }
-                showMoveError(status);
-                moveItem();
+        doMove.running = true;
+        let moving = false;
+        let failed = false;
+        try {
+            const result = await CheckExist.fire({
+                operation: "move",
+                files: items.map(item => item.targetName),
+                path: items[0].targetDir
             });
-        }
-
-        let filesArray = [];
-        for (let i = 0; i < items.length; i++){
-            filesArray.push(items[i].targetName);
-        }
-
-        CheckExist.fire({
-            operation: "move",
-            files: filesArray,
-            path: items[0].targetDir
-        }).then(async (result)=>{
             if (result.error) {
-                hasError = true;
-                let message = "fs.move.err_generic";
-                if (result.is_redirect){
-                    message = "general.expired_session";
-                }
-                ModalAlert.fire({
-                    text: $.t(message),
-                    icon: "warning",
-                    confirmButtonText: $.t('general.ok'),
-                    customClass: {
-                        confirmButton: "btn btn-primary"
-                    }
-                });
-            } else if (result.data.length > 0){
+                if (result.is_redirect) ModalAlert.fire({text: $.t('general.expired_session'), icon: 'warning'});
+                else showMoveError(0);
+                return;
+            }
+            if (result.data.length > 0) {
                 const confirmed = await ModalAlert.fire({
-                    text: window.AirI18n.t('存在同名项目：')+result.data.map(entry=>entry.name).join('、')+window.AirI18n.t('。是否合并文件夹并覆盖同名文件？目标中独有的内容将保留。'),
-                    icon:'warning',showCancelButton:true,
-                    confirmButtonText:window.AirI18n.t('覆盖'),cancelButtonText:window.AirI18n.t('取消')
+                    text: window.AirI18n.t('存在同名项目：') + result.data.map(entry => entry.name).join('、') + window.AirI18n.t('。是否合并文件夹并覆盖同名文件？目标中独有的内容将保留。'),
+                    icon: 'warning', showCancelButton: true,
+                    confirmButtonText: window.AirI18n.t('覆盖'), cancelButtonText: window.AirI18n.t('取消')
                 });
                 if (!confirmed.isConfirmed) return;
-                for (const entry of result.data) if (entry.type==='1') mergeDirectories.add(entry.name);
+                for (const entry of result.data) if (entry.type === '1') mergeDirectories.add(entry.name);
             }
-            if(hasError)return;
+            moving = true;
+            clearTimeout(doMove.noticeTimer);
+            $('#air-move-spinner').prop('hidden', false);
             airSetFilesBusy(true);
-            moveItem();
-        });
+            for (const [index, item] of items.entries()) {
+                const source = sourceDirectory + '/' + item.sourceName;
+                const target = decodeURIComponent(item.targetDir).replace(/\/$/, '') + '/' + item.targetName;
+                const label = window.AirI18n.t('正在移动…');
+                $('#air-move-status-text').text(label + ' ' + (index + 1) + '/' + items.length + ' · ' + item.sourceName);
+                $('#air-move-status').prop('hidden', false);
+                if (mergeDirectories.has(item.targetName)) await mergeMoveDirectory(source, target);
+                else await runMoveTask(source, target);
+            }
+        } catch (error) {
+            failed = true;
+            showMoveError(error?.response?.status || 0);
+        } finally {
+            try {
+                if (moving) {
+                    $('#air-move-spinner').prop('hidden', true);
+                    $('#air-move-status-text').text(window.AirI18n.t(failed ? '移动未完成' : '移动完成'));
+                    doMove.noticeTimer = setTimeout(() => $('#air-move-status').prop('hidden', true), 3500);
+                    await refreshMovedDirectories();
+                    airReloadFilesContent();
+                }
+            } finally {
+                doMove.running = false;
+            }
+        }
+
+        async function refreshMovedDirectories() {
+            window.AirNavigation?.cache.clear();
+            for(const directory of new Set(items.map(item=>item.targetDir))){
+                try {
+                    const url='{{.DirsURL}}?path='+directory;
+                    const response=await fetch(url,{signal:AbortSignal.timeout(5000),cache:'no-store',credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}});
+                    if(!response.ok)continue;
+                    const rows=await response.json();if(!Array.isArray(rows))continue;
+                    // Update the already-rendered destination, including hidden preloaded frames.
+                    const views=new Set([window]);
+                    try{views.add(window.parent);for(const frame of window.parent.document.querySelectorAll('iframe'))views.add(frame.contentWindow);}catch{}
+                    for(const view of views){try{
+                        if(view.document.body?.dataset.airOwner!==document.body.dataset.airOwner)continue;
+                        const $=view.jQuery;if(!$?.fn.dataTable.isDataTable('#file_manager_list'))continue;
+                        const table=$('#file_manager_list').DataTable(),state=table.settings()[0];
+                        if(!state._bInitComplete||(state.jqXHR&&state.jqXHR.readyState!==4))continue;
+                        const target=new URL(table.ajax.url(),location.origin);
+                        if((target.searchParams.get('path')||'/').replace(/\/$/,'')!==decodeURIComponent(directory).replace(/\/$/,''))continue;
+                        table.clear().rows.add(rows).draw(false);
+                    }catch{}}
+                }catch{}
+            }
+        }
     }
 
     function airSetFilesBusy(busy){const table=document.getElementById('file_manager_list');table.setAttribute('aria-busy',String(busy));table.classList.toggle('air-list-mutation-busy',busy);}
@@ -2382,9 +2328,9 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
     }
 
     var CheckExist = function () {
-            var promiseResolve;
 
-            function doCheck(operation, files, target) {
+
+            function doCheck(operation, files, target, resolve) {
                 let path = '{{.CheckExistURL}}?op='+encodeURIComponent(operation)+"&path="+target;
                 axios.post(path, {
                     files: files
@@ -2398,13 +2344,13 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
                     }
                 }).then(function(response){
                     let isJsonResponse = response.headers['content-type'] === 'application/json'
-                    promiseResolve({
+                    resolve({
                         error: !isJsonResponse,
                         is_redirect: !isJsonResponse,
                         data: response.data
                     });
                 }).catch(function(error){
-                    promiseResolve({
+                    resolve({
                         error: true,
                         is_redirect: false
                     });
@@ -2414,8 +2360,7 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
             return {
                 fire: function (params) {
                     return new Promise(function (resolve, reject) {
-                        promiseResolve = resolve;
-                        doCheck(params.operation, params.files, params.path);
+                        doCheck(params.operation, params.files, params.path, resolve);
                     });
                 }
             }

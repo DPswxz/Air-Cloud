@@ -700,3 +700,14 @@ img[src*="/nas-avatars/"]{color-scheme:light}
 
 
 [data-kt-filemanager-table-nav-bar="base"] a{padding:5px 7px;border-radius:7px}[data-kt-filemanager-table-nav-bar="base"] a.air-move-drop-target{background:color-mix(in srgb,var(--bs-primary,#3981f7) 14%,transparent);color:var(--bs-primary,#3981f7)}
+
+.air-move-status {
+  position: fixed;
+  z-index: 1050;
+  inset-inline-end: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  max-width: min(360px, calc(100% - 32px));
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.air-move-status[hidden], #air-move-spinner[hidden] { display: none !important; }

@@ -37,7 +37,7 @@ var nasRegistrationCreate sync.Mutex
 func nasRegistrationQuota() int64 {
 	value, err := strconv.ParseInt(os.Getenv("NAS_REGISTRATION_QUOTA_GB"), 10, 32)
 	if err != nil || value < 1 {
-		value = 50
+		value = 20
 	}
 	return value * 1024 * 1024 * 1024
 }
