@@ -274,7 +274,7 @@ index f1512c8..fef3c1f 100644
  			if err == nil {
  				dataprovider.UpdateUserFolderQuota(&vfolder, &c.User, 0, -fileSize, false)
 diff --git a/internal/httpd/server.go b/internal/httpd/server.go
-index 62d6f80..1fac0d6 100644
+index 62d6f80..62700b3 100644
 --- a/internal/httpd/server.go
 +++ b/internal/httpd/server.go
 @@ -270,7 +270,12 @@ func (s *httpdServer) handleWebClientLoginPost(w http.ResponseWriter, r *http.Re
@@ -328,7 +328,16 @@ index 62d6f80..1fac0d6 100644
  			router.With(s.checkAuthRequirements, s.refreshCookie).Get(webClientViewPDFPath, s.handleClientViewPDF)
  			router.With(s.checkAuthRequirements, s.refreshCookie).Get(webClientGetPDFPath, s.handleClientGetPDF)
  			router.With(s.checkAuthRequirements, s.refreshCookie, s.verifyCSRFHeader).Get(webClientFilePath, getUserFile)
-@@ -1645,6 +1662,9 @@ func (s *httpdServer) setupWebClientRoutes() {
+@@ -1638,6 +1655,8 @@ func (s *httpdServer) setupWebClientRoutes() {
+ 				getWebTask)
+ 			router.With(s.checkAuthRequirements, s.checkHTTPUserPerm(sdk.WebClientWriteDisabled), s.verifyCSRFHeader).
+ 				Post(webClientFilePath, uploadUserFile)
++			router.With(s.checkAuthRequirements, s.checkHTTPUserPerm(sdk.WebClientWriteDisabled), s.verifyCSRFHeader).
++				Post(webClientFilePath+"/chunks", chunkUploadHandler)
+ 			router.With(s.checkAuthRequirements, s.checkHTTPUserPerm(sdk.WebClientWriteDisabled), s.verifyCSRFHeader).
+ 				Post(webClientExistPath, s.handleClientCheckExist)
+ 			router.With(s.checkAuthRequirements, s.refreshCookie).Get(webClientEditFilePath, s.handleClientEditFile)
+@@ -1645,6 +1664,9 @@ func (s *httpdServer) setupWebClientRoutes() {
  				Delete(webClientFilesPath, deleteUserFile)
  			router.With(s.checkAuthRequirements, compressor.Handler, s.refreshCookie).
  				Get(webClientDirsPath, s.handleClientGetDirContents)
@@ -338,7 +347,7 @@ index 62d6f80..1fac0d6 100644
  			router.With(s.checkAuthRequirements, s.checkHTTPUserPerm(sdk.WebClientWriteDisabled), s.verifyCSRFHeader).
  				Post(webClientDirsPath, createUserDir)
  			router.With(s.checkAuthRequirements, s.checkHTTPUserPerm(sdk.WebClientWriteDisabled), s.verifyCSRFHeader).
-@@ -1654,7 +1674,7 @@ func (s *httpdServer) setupWebClientRoutes() {
+@@ -1654,7 +1676,7 @@ func (s *httpdServer) setupWebClientRoutes() {
  			router.With(s.checkAuthRequirements, s.checkHTTPUserPerm(sdk.WebClientWriteDisabled), s.verifyCSRFHeader).
  				Post(webClientFileActionsPath+"/copy", taskCopyFsEntry)
  			router.With(s.checkAuthRequirements, s.refreshCookie).
@@ -347,7 +356,7 @@ index 62d6f80..1fac0d6 100644
  			router.With(s.checkAuthRequirements, s.refreshCookie).Get(webClientPingPath, handlePingRequest)
  			router.With(s.checkAuthRequirements, s.refreshCookie).Get(webClientProfilePath,
  				s.handleClientGetProfile)
-@@ -1747,6 +1767,9 @@ func (s *httpdServer) setupWebAdminRoutes() {
+@@ -1747,6 +1769,9 @@ func (s *httpdServer) setupWebAdminRoutes() {
  			}
  			router.Use(jwt.Verify(s.tokenAuth, oidcTokenFromContext, jwt.TokenFromCookie))
  			router.Use(jwtAuthenticatorWebAdmin)
@@ -941,3 +950,42 @@ index 1802a55..79b7f1e 100644
 +	result.NASAdminFilesEnabled = c.NASAdminFilesEnabled
  	return result
  }
+diff --git a/internal/common/transfer.go b/internal/common/transfer.go
+index 93e91b8..998e6f8 100644
+--- a/internal/common/transfer.go
++++ b/internal/common/transfer.go
+@@ -53,6 +53,7 @@ type BaseTransfer struct {
+ 	InitialSize     int64
+ 	truncatedSize   int64
+ 	isNewFile       bool
++	unpublished     bool
+ 	transferType    int
+ 	AbortTransfer   atomic.Bool
+ 	aTime           time.Time
+@@ -308,6 +309,14 @@ func (t *BaseTransfer) Truncate(fsPath string, size int64) (int64, error) {
+ 	return 0, errTransferMismatch
+ }
+ 
++// AbortUnpublishedUpload rolls back a private atomic writer whose destination
++// has never been touched by this transfer. The name can now refer to somebody
++// else's file, so it must not participate in disk accounting or hook cleanup.
++func (t *BaseTransfer) AbortUnpublishedUpload(err error) {
++	t.unpublished = t.isAtomicUpload() && vfs.IsLocalOsFs(t.Fs) && Config.UploadMode&UploadModeAtomicWithResume == 0
++	t.TransferError(err)
++}
++
+ // TransferError is called if there is an unexpected error.
+ // For example network or client issues
+ func (t *BaseTransfer) TransferError(err error) {
+@@ -434,6 +443,11 @@ func (t *BaseTransfer) Close() error {
+ 			t.ErrTransfer)
+ 		_ = ExecuteActionNotification(t.Connection, operationDownload, t.fsPath, t.requestPath, "", "", "",
+ 			t.BytesSent.Load(), t.ErrTransfer, elapsed, t.metadata)
++	} else if t.unpublished && t.ErrTransfer != nil {
++		_ = ExecuteActionNotification(t.Connection, operationUpload, t.fsPath, t.requestPath, "", "", "",
++			0, t.ErrTransfer, elapsed, t.metadata)
++		logger.TransferLog(uploadLogSender, t.fsPath, t.requestPath, elapsed, t.BytesReceived.Load(), t.Connection.User.Username,
++			t.Connection.ID, t.Connection.protocol, t.Connection.localAddr, t.Connection.remoteAddr, t.ftpMode, t.ErrTransfer)
+ 	} else {
+ 		statSize, deletedFiles, errStat := t.getUploadFileSize()
+ 		if errStat == nil {

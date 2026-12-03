@@ -137,7 +137,8 @@ function appendTransferFile(rows,t,depth){
  row.querySelector('.air-task-file-icon').innerHTML=transferIcon(false);row.querySelector('strong').textContent=t.name;row.querySelector('strong').title=t.sink?window.AirI18n.t("保存位置：")+t.sink.name+'/'+(t.relative||t.name):t.relative||t.name;
  const phase={packing:window.AirI18n.t("正在打包…"),queued:window.AirI18n.t("等待上传"),ready:window.AirI18n.t("等待下载"),uploading:window.AirI18n.t("上传中"),saving:window.AirI18n.t("确认保存中"),downloading:t.verifying?window.AirI18n.t("正在校验断点…"):window.AirI18n.t("下载中"),done:t.type==='upload'?window.AirI18n.t("上传完成"):window.AirI18n.t("下载完成"),error:window.AirI18n.t("失败"),paused:window.AirI18n.t("已暂停"),pausing:window.AirI18n.t("正在暂停…"),cancelled:window.AirI18n.t("已取消")}[t.status]||t.status;
  const measuring=t.verifying&&t.verificationProgress?t.verificationProgress:t;const rate=['uploading','downloading'].includes(t.status)?transferRate(measuring):0;const shownProgress=t.verifying&&measuring.total?Math.min(100,measuring.bytes/measuring.total*100):progress;
- row.querySelector('small').textContent=(t.error?window.AirI18n.message(t.error):phase)+(t.status==='uploading'||t.status==='downloading'?' · '+shownProgress.toFixed(1)+'% · '+size(rate)+'/s':'')+(t.type==='download'&&t.status==='downloading'?' · '+downloadETA(measuring,rate):'');
+ const retryStatus=t.type==='upload'&&t.retries?(t.status==='queued'?window.AirI18n.format("连接中断，等待第 {count}/2 次重试",{count:t.retries}):t.controller?window.AirI18n.t("正在核对目标文件…"):''):'';
+ row.querySelector('small').textContent=(t.error?window.AirI18n.message(t.error):retryStatus||phase)+(t.status==='uploading'||t.status==='downloading'?' · '+shownProgress.toFixed(1)+'% · '+size(rate)+'/s':'')+(t.type==='download'&&t.status==='downloading'?' · '+downloadETA(measuring,rate):'');
  if(t.verifying&&t.status==='downloading'){row.querySelector('small').textContent=window.AirI18n.format("已下载 {download}% · 校验 {verify}%",{download:progress.toFixed(1),verify:shownProgress.toFixed(1)})+' · '+size(rate)+'/s · '+downloadETA(measuring,rate).replace(window.AirI18n.t("预计剩余"),window.AirI18n.t("校验剩余"));}
 
  row.querySelector('.air-task-size').textContent=size(t.total);const time=row.querySelector('time'),showETA=t.type==='download'&&t.status==='downloading';time.hidden=showETA;time.textContent=t.timeLabel||(t.timeLabel=dateFormatter.format(t.created));time.title=t.timeLabel||(t.timeLabel=dateFormatter.format(t.created));row.querySelector('.air-task-line span').style.width=progress+'%';row.classList.toggle('air-task-failed',group(t)==='error');
@@ -149,21 +150,246 @@ function appendTransferFile(rows,t,depth){
 
  const actions=document.createElement('div');actions.className='air-task-actions';
  const toggle=document.createElement('button');toggle.type='button';toggle.className='air-task-toggle';const canResume=['paused','error'].includes(t.status),canPause=['ready','downloading','pausing'].includes(t.status);toggle.hidden=t.type!=='download'||!!t.archive||!t.sink||(!canResume&&!canPause);toggle.disabled=t.status==='pausing';toggle.title=window.AirI18n.t(canResume?'继续下载':'暂停下载');toggle.setAttribute('aria-label',toggle.title);toggle.innerHTML=canResume?'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m8 5 11 7-11 7Z"/></svg>':'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>';toggle.onclick=()=>canResume?resumeDownload(t):pauseDownload(t);actions.append(toggle);
+ if(t.type==='upload'&&t.chunk?.canResume&&t.status==='error'){
+  toggle.hidden=false;toggle.disabled=false;toggle.title=window.AirI18n.t("继续上传文件");
+  toggle.setAttribute('aria-label',toggle.title);toggle.onclick=()=>resumeChunkUpload(t);
+ }
  const removeButton=row.querySelector('.air-task-remove');removeButton.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';actions.append(removeButton);row.append(actions);
  row.querySelector('.air-task-remove').title=t.type==='download'&&!t.sink?window.AirI18n.t("移除记录；取消下载请使用浏览器下载列表"):window.AirI18n.t("取消 / 移除任务");row.querySelector('.air-task-remove').onclick=()=>remove(t);rows.append(row);
 }
 
 function show(){minimized=false;tab='active';render()}
 function notice(message){window.AirI18n.bindMessage(panel.querySelector('#air-task-notice'),message||'')}
-function remove(t){if(t.resumeKey&&!t.preserveResume)resumeReady.then(()=>resumeEngine.remove(t)).catch(()=>{});t.removed=true;t.xhr?.abort();t.controller?.abort();t.file=null;if(t.timer)clearTimeout(t.timer);if(t.status==='queued'||t.status==='ready')render();else if(t.type==='download'&&!t.sink&&t.status==='downloading'){t.complete?.();}render()}
+function remove(t){if(t.resumeKey&&!t.preserveResume)resumeReady.then(()=>resumeEngine.remove(t)).catch(()=>{});t.removed=true;t.xhr?.abort();t.controller?.abort();if(t.chunk)cancelUploadChunks(t);t.releaseUploadLock?.();t.file=null;if(t.timer)clearTimeout(t.timer);if(t.status==='queued'||t.status==='ready')render();else if(t.type==='download'&&!t.sink&&t.status==='downloading'){t.complete?.();}render()}
 function clear(){restoredOwner='';for(const t of jobs)t.removed=true;for(const t of jobs){t.preserveResume=true;remove(t)}jobs=[];collapsedFolders.clear();notice('');draw()}
 function apiURL(name){return new URL(config.progressURL.replace(/download-progress$/,name),location.origin).href}
 function validURL(value){const u=new URL(value,location.origin);if(u.origin!==location.origin||!u.pathname.includes('/web/client/'))throw Error(window.AirI18n.t("请求地址无效"));return u}
-function enqueueUploads(data){if(!owner||data.owner!==owner)throw Error(window.AirI18n.t("账号已变化，请重新选择文件"));let added=0;const batch=++batchSequence;for(const file of data.files){const relative=file.fullPath||file.webkitRelativePath||file.name;const target=validURL(data.uploadBase);const dir=target.searchParams.get('path')||'/';target.searchParams.set('path',dir.replace(/\/$/,'')+'/'+relative.replace(/^\//,''));target.searchParams.set('mkdir_parents','true');const key=target.href;if(jobs.some(t=>!t.removed&&t.type==='upload'&&t.key===key&&['queued','uploading','saving'].includes(t.status)))continue;jobs.push({id:++sequence,type:'upload',batch,name:file.name,relative,key,url:key,file,total:file.size,bytes:0,status:'queued',created:Date.now(),csrf:data.csrf});added++}notice(added?window.AirI18n.t("上传在后台进行，可以继续浏览网盘。"):window.AirI18n.t("相同目标文件已在上传队列中。"));show();pumpUploads();return added}
+function enqueueUploads(data) {
+ if(!owner||data.owner!==owner)throw Error(window.AirI18n.t("账号已变化，请重新选择文件"));
+ let added=0;const batch=++batchSequence;
+ for(const file of data.files){
+  const relative=file.fullPath||file.webkitRelativePath||file.name;
+  const target=validURL(data.uploadBase),dir=target.searchParams.get('path')||'/';
+  target.searchParams.set('path',dir.replace(/\/$/,'')+'/'+relative.replace(/^\//,''));
+  target.searchParams.set('mkdir_parents','true');
+  const key=target.href;
+  if(jobs.some(t=>!t.removed&&t.type==='upload'&&t.key===key&&['queued','uploading','saving'].includes(t.status)))continue;
+  jobs.push({id:++sequence,type:'upload',batch,owner,name:file.name,relative,key,url:key,file,total:file.size,
+   bytes:0,status:'queued',created:Date.now(),csrf:data.csrf||config.csrf,mtime:file.lastModified??Date.now(),retries:0});
+  added++;
+ }
+ notice(added?window.AirI18n.t("上传在后台进行，可以继续浏览网盘。"):window.AirI18n.t("相同目标文件已在上传队列中。"));
+ show();pumpUploads();return added
+}
 let uploadRefreshTimer,uploadRefreshBusy=false,uploadRefreshDirty=false;
 function scheduleUploadRefresh(){uploadRefreshDirty=true;if(!uploadRefreshTimer&&!uploadRefreshBusy)uploadRefreshTimer=setTimeout(refreshUploadedDirectory,1200)}
 function refreshUploadedDirectory(){uploadRefreshTimer=null;if(!uploadRefreshDirty||uploadRefreshBusy)return;uploadRefreshDirty=false;try{const child=frame.contentWindow;if(!child.location.pathname.endsWith('/files')||!child.jQuery?.fn.dataTable.isDataTable('#file_manager_list'))return;const table=child.jQuery('#file_manager_list').DataTable();if(table.settings()[0]?.jqXHR?.readyState<4){scheduleUploadRefresh();return}uploadRefreshBusy=true;window.AirNavigation?.cache.clear();table.ajax.reload(()=>{uploadRefreshBusy=false;if(uploadRefreshDirty)scheduleUploadRefresh()},false);const request=table.settings()[0]?.jqXHR;request?.always(()=>{uploadRefreshBusy=false;if(uploadRefreshDirty)scheduleUploadRefresh()})}catch{uploadRefreshBusy=false}}
-function pumpUploads(){if(leaving)return;while(uploading<2){const t=jobs.find(t=>!t.removed&&t.status==='queued');if(!t)break;uploading++;t.status='uploading';t.started=Date.now();const xhr=t.xhr=new XMLHttpRequest();xhr.open('POST',t.url);xhr.setRequestHeader('X-CSRF-TOKEN',config.csrf||t.csrf);xhr.setRequestHeader('X-SFTPGO-MTIME',String(t.file.lastModified||Date.now()));xhr.upload.onprogress=e=>{t.bytes=Math.min(t.total,e.loaded);if(t.bytes>=t.total)t.status='saving';render()};let finished=false;const done=(ok,message)=>{if(finished)return;finished=true;uploading--;t.status=ok?'done':'error';t.error=message;if(ok){t.bytes=t.total;t.file=null;scheduleUploadRefresh()}t.xhr=null;render();pumpUploads()};xhr.onload=()=>done(xhr.status===201,xhr.status===201?'':xhr.status===403?window.AirI18n.t("权限不足、空间不足或登录已失效"):xhr.status===200?window.AirI18n.t("登录已失效，请重新登录"):window.AirI18n.t("上传失败（HTTP ")+xhr.status+'）');xhr.onerror=()=>done(false,window.AirI18n.t("网络中断或文件不可读取"));xhr.onabort=()=>done(false,window.AirI18n.t("已取消"));xhr.send(t.file);render()}}
+const uploadRetryDelays=[2000,5000];
+const uploadChunkSize=512*1024;
+function newChunkUpload(task){
+ if(task.legacyUpload||config.share||task.total<2*1024*1024||typeof task.file?.slice!=='function')return null;
+ const url=new URL(task.url);
+ if(!url.pathname.endsWith('/web/client/file'))return null;
+ url.pathname+='/chunks';
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+ return {url:url.href,id,offset:0,sentThrough:0,started:false,verify:false,canResume:false};
+}
+function chunkURL(task,op){
+ const session=task.chunk,url=new URL(session.url);
+ if(op==='start')url.searchParams.set('size',String(task.total));
+ else url.search='';
+ url.searchParams.set('op',op);url.searchParams.set('id',session.id);
+ if(op==='chunk')url.searchParams.set('offset',String(session.offset));
+ return url.href;
+}
+function cancelUploadChunks(task){
+ if(!task.chunk)return;
+ const url=chunkURL(task,'cancel');
+ task.chunk=null;
+ fetch(url,{method:'POST',keepalive:true,redirect:'manual',headers:{'X-CSRF-TOKEN':task.csrf}}).catch(()=>{});
+}
+function chunkRequest(task,op,body){
+ return new Promise((resolve,reject)=>{
+  const xhr=task.xhr=new XMLHttpRequest();
+  xhr.open('POST',chunkURL(task,op));
+  xhr.responseType='json';xhr.timeout=op==='chunk'?180000:30000;
+  xhr.setRequestHeader('X-CSRF-TOKEN',task.csrf);
+  xhr.setRequestHeader('X-SFTPGO-MTIME',String(task.mtime));
+  if(op==='chunk'&&task.chunk.sentThrough===task.total){
+   xhr.upload.onload=()=>{if(uploadStillActive(task)){task.status='saving';render()}};
+  }
+  xhr.onload=()=>resolve({status:xhr.status,data:xhr.response,protocol:xhr.getResponseHeader('X-Air-Upload-Protocol')});
+  xhr.onerror=xhr.ontimeout=()=>resolve({status:0});
+  xhr.onabort=()=>reject(Error(window.AirI18n.t("已取消")));
+  xhr.send(body??null);
+ });
+}
+async function uploadChunks(task){
+ const session=task.chunk;
+ while(uploadStillActive(task)){
+  const op=!session.started?'start':session.verify?'status':'chunk';
+  let body;
+  if(op==='chunk'){
+   session.sentThrough=Math.min(task.total,session.offset+uploadChunkSize);
+   body=task.file.slice(session.offset,session.sentThrough);
+  }
+  const result=await chunkRequest(task,op,body);
+  if(!uploadStillActive(task))return;
+  const {status,data,protocol}=result;
+  if(op==='start'&&((!protocol&&[404,405].includes(status))||(protocol==='1'&&status===501))){
+   return 'unsupported';
+  }
+  if(uploadTransient(status,true)||(op==='chunk'&&status===409)){
+   session.verify=session.started;
+   return status===409?0:status;
+  }
+  if(status===404&&session.started)throw Error(window.AirI18n.t("分段上传已过期，请重新选择文件上传。"));
+  if(status!==200||protocol!=='1')throw Error(uploadFailure(status));
+  // A truncated acknowledgement is ambiguous. Query the same session before
+  // replaying anything. Monotonically confirmed bytes may never move backwards.
+  if(!data){session.verify=session.started;return 0}
+  if(typeof data.complete!=='boolean'||!Number.isSafeInteger(data.offset)||data.offset<session.offset||
+     data.offset>session.sentThrough||data.complete!==(data.offset===task.total)||
+     (op==='chunk'&&data.offset!==session.sentThrough)){
+   throw Error(window.AirI18n.t("服务器返回的上传进度异常，请刷新目录核对文件。"));
+  }
+  if(data.offset>session.offset)task.retries=0;
+  session.started=true;session.verify=false;session.offset=data.offset;task.bytes=data.offset;
+  if(data.complete)return 201;
+  task.status='uploading';render();
+ }
+}
+function resumeChunkUpload(task){
+ if(!task.chunk?.canResume||task.owner!==owner||task.removed||!task.file)return;
+ if(jobs.some(other=>other!==task&&!other.removed&&other.key===task.key&&group(other)==='active')){
+  notice(window.AirI18n.t("相同目标文件已在上传队列中。"));return;
+ }
+ task.chunk.canResume=false;task.retries=0;task.error='';task.status='queued';
+ show();pumpUploads();
+}
+function uploadTransient(status,chunked=false){return [0,502,503,504].includes(status)||(chunked&&status===408)}
+function uploadStillActive(task){
+ return !leaving&&!task.removed&&owner===task.owner&&['uploading','saving'].includes(task.status);
+}
+function uploadFailure(status){
+ if(status===200||status===401)return window.AirI18n.t("登录已失效，请重新登录");
+ if(status===403)return window.AirI18n.t("权限不足、空间不足或登录已失效");
+ if(!status)return window.AirI18n.t("网络中断或文件不可读取");
+ return window.AirI18n.t("上传失败（HTTP ")+status+'）';
+}
+function sendUpload(task){
+ return new Promise((resolve,reject)=>{
+  const xhr=task.xhr=new XMLHttpRequest();
+  xhr.open('POST',task.url);
+  xhr.setRequestHeader('X-CSRF-TOKEN',task.csrf);
+  xhr.setRequestHeader('X-SFTPGO-MTIME',String(task.mtime));
+  xhr.upload.onprogress=event=>{
+   if(!uploadStillActive(task))return;
+   task.bytes=Math.min(task.total,event.loaded);
+   if(task.bytes>=task.total)task.status='saving';
+   render();
+  };
+  xhr.onload=()=>resolve(xhr.status);
+  xhr.onerror=()=>resolve(0);
+  xhr.onabort=()=>reject(Error(window.AirI18n.t("已取消")));
+  xhr.send(task.file);
+ });
+}
+async function checkUploadDestination(task){
+ // A lost POST response may hide a completed write. Only retry when the
+ // authenticated file handler confirms that the destination is missing.
+ const controller=task.controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),15000);
+ try{
+  const response=await fetch(task.url,{method:'GET',cache:'no-store',redirect:'manual',
+   signal:controller.signal,headers:{Range:'bytes=0-0','X-CSRF-TOKEN':task.csrf}});
+  if(response.status===404&&response.headers.get('Content-Type')?.includes('application/json')){
+   const body=await response.json();
+   if(body.message==='Unable to stat the requested file')return 'missing';
+  }
+  await response.body?.cancel().catch(()=>{});
+  if(response.ok||response.status===416)return 'exists';
+  if(response.status&&uploadTransient(response.status))return 'offline';
+  return 'unknown';
+ }catch{return 'offline'}
+ finally{clearTimeout(timeout);task.controller=null}
+}
+async function uploadAttempt(task){
+ if(!uploadStillActive(task))return;
+ if(!task.chunk)task.chunk=newChunkUpload(task);
+ if(task.chunk){
+  const result=await uploadChunks(task);
+  if(result!=='unsupported')return result;
+  task.chunk=null;task.legacyUpload=true;task.retries=0;
+ }
+ if(task.retries){
+  const destination=await checkUploadDestination(task);
+  if(!uploadStillActive(task))return;
+  if(destination==='exists'){
+   scheduleUploadRefresh();
+   throw Error(window.AirI18n.t("目标文件已存在，请刷新目录核对后再决定是否覆盖。"));
+  }
+  if(destination==='unknown')throw Error(window.AirI18n.t("无法确认目标文件状态，请刷新目录核对后重试。"));
+  if(destination==='offline')return 0;
+ }
+ return sendUpload(task);
+}
+function acquireUploadLock(task){
+ // Keep the destination reserved across automatic backoff without occupying an
+ // upload slot. Removal, page exit and terminal results all release the lock.
+ return new Promise((acquired,failed)=>{
+  navigator.locks.request('air-cloud-upload:'+task.owner+':'+task.key,{ifAvailable:true},lock=>{
+   if(!lock)throw Error(window.AirI18n.t("另一个页面正在上传同一文件，请稍后查看目标目录。"));
+   if(!uploadStillActive(task)){acquired();return}
+   return new Promise(release=>{
+    task.releaseUploadLock=()=>{task.releaseUploadLock=null;release()};
+    acquired();
+   });
+  }).catch(failed);
+ });
+}
+async function runUpload(task){
+ try{
+  if(navigator.locks?.request&&!task.releaseUploadLock)await acquireUploadLock(task);
+  const status=await uploadAttempt(task);
+  if(!uploadStillActive(task))return;
+  const transient=uploadTransient(status,!!task.chunk);
+  if(status===201){
+   task.status='done';task.bytes=task.total;task.file=null;task.chunk=null;scheduleUploadRefresh();
+  }else if(transient&&task.retries<uploadRetryDelays.length){
+   const delay=uploadRetryDelays[task.retries++];
+   task.status='queued';task.bytes=task.chunk?.offset||0;
+   task.timer=setTimeout(()=>{task.timer=null;pumpUploads()},delay);
+  }else{
+   if(task.chunk&&transient){
+    task.chunk.canResume=true;
+    throw Error(window.AirI18n.t("连接持续中断，点击继续上传以重试。"));
+   }
+   const message=uploadFailure(status);
+   throw Error(transient?window.AirI18n.format("{error}。请重新选择文件重试。",{error:message}):message);
+  }
+ }catch(error){
+  if(uploadStillActive(task)){
+   task.status='error';task.error=error.message||uploadFailure(0);
+   if(!task.chunk?.canResume){cancelUploadChunks(task);task.file=null}
+  }
+ }finally{
+  if(task.status!=='queued'||task.removed||leaving)task.releaseUploadLock?.();
+  task.xhr=null;uploading--;render();pumpUploads();
+ }
+}
+function pumpUploads(){
+ if(leaving)return;
+ while(uploading<2){
+  const task=jobs.find(t=>!t.removed&&t.type==='upload'&&t.status==='queued'&&!t.timer);
+  if(!task)break;
+  // Long queues may receive a refreshed session token before the first attempt.
+  if(!task.retries&&!task.chunk)task.csrf=config.csrf||task.csrf;
+  uploading++;task.status='uploading';task.started=Date.now();task.bytes=task.chunk?.offset||0;
+  task.rateState=null;task.currentRate=0;
+  runUpload(task);render();
+ }
+}
 async function manifest(data){const target=validURL(data.url),u=new URL(config.manifestURL||apiURL('download-manifest'),location.origin);u.searchParams.set('path',target.searchParams.get('path')||'/');const response=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({_form_token:config.csrf||data.csrf,files:JSON.stringify(data.files)})});if(!response.ok)throw Error(window.AirI18n.t("无法读取下载清单，请检查权限或缩小选择范围"));return response.json()}
 const downloadFolders=new Map();
 function downloadFolderStore(mode,action){return new Promise((resolve,reject)=>{const request=indexedDB.open('air-cloud-download-settings',1);request.onupgradeneeded=()=>request.result.createObjectStore('folders');request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result,tx=db.transaction('folders',mode),store=tx.objectStore('folders');let value;const op=action(store);op.onsuccess=()=>{value=op.result};tx.oncomplete=()=>{db.close();resolve(value)};tx.onerror=()=>{db.close();reject(tx.error)}}})}
@@ -233,7 +459,18 @@ setInterval(()=>{if(jobs.some(t=>!t.removed&&['queued','uploading','saving','rea
 function hasPendingTransfers(){return jobs.some(t=>!t.removed&&['queued','ready','uploading','saving','downloading'].includes(t.status))}
 setInterval(()=>{if(!leaving&&jobs.some(t=>!t.removed&&t.status==='downloading'))render()},1000);
 window.addEventListener('beforeunload',e=>{if(hasPendingTransfers()){e.preventDefault();e.returnValue=''}});
-window.addEventListener('pagehide',()=>{leaving=true;for(const task of jobs){if(task.removed||!['queued','ready','uploading','saving','downloading','pausing','packing'].includes(task.status))continue;task.status='error';task.error=window.AirI18n.t("已取消");clearTimeout(task.timer);task.controller?.abort();task.xhr?.abort();task.downloadFrame?.remove()}});
+window.addEventListener('pagehide',()=>{
+ leaving=true;
+ for(const task of jobs){
+  if(task.removed)continue;
+  const resumableUpload=task.chunk?.canResume;
+  if(task.chunk)cancelUploadChunks(task);
+  if(!resumableUpload&&!['queued','ready','uploading','saving','downloading','pausing','packing'].includes(task.status))continue;
+  task.status='error';task.error=window.AirI18n.t("已取消");
+  if(task.type==='upload')task.file=null;
+  clearTimeout(task.timer);task.controller?.abort();task.xhr?.abort();task.downloadFrame?.remove();task.releaseUploadLock?.();
+ }
+});
 window.addEventListener('air:languagechange',()=>{dateFormatter=new Intl.DateTimeFormat(window.AirI18n.language,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});for(const task of jobs)delete task.timeLabel;render()});
 window.addEventListener('pageshow',()=>{if(leaving){leaving=false;render()}});
 render();

@@ -1,6 +1,35 @@
 const assert=require('node:assert/strict');
 const base=process.env.NAS_TEST_URL||'http://127.0.0.1:8088';
 const password='Integration-Only-User-9w!t';
+async function verifyChunkUploads(user, other) {
+ const path='/chunk-commit.txt';
+ const id=require('node:crypto').randomBytes(16).toString('hex');
+ function request(session, op, fields={}, body) {
+  const query=new URLSearchParams({op,id,...fields});
+  return session.call('/web/client/file/chunks?'+query,'POST',body,{'X-CSRF-TOKEN':session.token});
+ }
+ async function expectProgress(response,offset,complete=false) {
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('X-Air-Upload-Protocol'),'1');
+  assert.deepEqual(await response.json(),{offset,complete});
+ }
+ async function contents() {
+  const response=await user.call('/web/client/files?air_raw=1&path='+encodeURIComponent(path));
+  assert.equal(response.status,200);
+  return response.text();
+ }
+ assert.equal((await user.upload(path,'original')).status,201);
+ await expectProgress(await request(user,'start',{path,size:6}),0);
+ await expectProgress(await request(user,'chunk',{offset:0},'abc'),3);
+ assert.equal(await contents(),'original');
+ assert.equal((await request(other,'status')).status,404);
+ await expectProgress(await request(user,'status'),3);
+ await expectProgress(await request(user,'chunk',{offset:0},'abc'),3);
+ await expectProgress(await request(user,'chunk',{offset:3},'def'),6,true);
+ await expectProgress(await request(user,'status'),6,true);
+ await expectProgress(await request(user,'chunk',{offset:3},'def'),6,true);
+ assert.equal(await contents(),'abcdef');
+}
 async function main(){
  const auth=await fetch(base+'/api/v2/token',{headers:{Authorization:'Basic '+Buffer.from('integration-admin:Integration-Only-Admin-7x!r').toString('base64')}});assert.equal(auth.status,200);const admin=(await auth.json()).access_token;
  const suffix=Date.now().toString(36),names=['nas-a-'+suffix,'nas-b-'+suffix];
@@ -49,6 +78,7 @@ async function main(){
  assert.equal((await browse(folder.id,'',-1)).status,403);assert.equal((await browse(folder.id,'','bad')).status,400);assert.equal((await browse('../outside')).status,404);assert.equal((await b.call('/web/client/recycle?id='+folder.id)).status,404,'folder children stay account-isolated');
  r=await a.recycle({action:'restore',id:folder.id});assert.ok(r.ok,await r.text());r=await a.call('/web/client/files?air_raw=1&path=%2Ffolder%2Fnested%2Fdeep.txt');assert.equal(await r.text(),'nested data');
  r=await a.call('/web/client/profile');assert.ok((await r.text()).includes('nas-avatar-options'));
+ await verifyChunkUploads(a,b);
  console.log('PASS: authenticated recycle/restore, conflict protection, account isolation, CSRF, capacity, recursive search, retention, purge, manifests, cancelled overwrite, nested folder browsing/restore, path isolation and avatar profile');
  }finally{for(const name of names)await adminApi('users/'+name+'?remove=true','DELETE')}
 }
