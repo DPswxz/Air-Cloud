@@ -213,13 +213,10 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "extra_js"}}
 <script src="{{.StaticURL}}/air-text-codec.js?v=20261020-encoding1"></script>
 <script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}}>let airCurrentDirectory='{{.CurrentDir}}';function airCurrentDir(){return airCurrentDirectory;}{{if .ShareOwner}}window.AirShareNavigationConfig={dirs:'{{.DirsURL}}',files:'{{.FilesURL}}',setPath(path){airCurrentDirectory=encodeURIComponent(path)}};{{end}}</script>
-{{if .ShareOwner}}<script defer src="{{.StaticURL}}/air-share-navigation.js?v=20261018-share-nav1"></script>{{end}}
-{{if not .FileURL}}<script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}}>
-setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.isDataTable('#file_manager_list'))return;const table=jQuery('#file_manager_list').DataTable();if(!table.rows({selected:true}).count())table.ajax.reload(null,false);},10000);
-</script>{{end}}
-<script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}} src="{{.StaticURL}}/air-navigation.js?v=20261103-list-race1"></script>
+{{if .ShareOwner}}<script defer src="{{.StaticURL}}/air-share-navigation.js?v=20261207-selection1"></script>{{end}}
+<script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}} src="{{.StaticURL}}/air-navigation.js?v=20261207-selection1"></script>
 <script src="{{.StaticURL}}/air-file-drop.js?v=20261019-drop1"></script>
-<script src="{{.StaticURL}}/air-file-actions.js?v=20261018-i18n-audit1"></script>
+<script src="{{.StaticURL}}/air-file-actions.js?v=20261207-selection1"></script>
 <script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}}>window.AirRecycleConfig={csrf:'{{.CSRFToken}}'};</script>
 <script src="{{.StaticURL}}/air-recycle.js?v=20261022-mobile16"></script>
 <script src="{{.StaticURL}}/air-settings.js?v=20261016-en2"></script>
@@ -836,6 +833,17 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
                 }
             });
 
+            // AJAX reloads replace the rows after xhr and before preDraw.
+            let selectionBeforeReload;
+            dt.on('xhr.dt', (_event, _settings, rows) => {
+                selectionBeforeReload = Array.isArray(rows) ? AirNavigation.selectedFileKeys(dt) : null;
+            });
+            dt.on('preDraw.dt', () => {
+                if (!selectionBeforeReload) return;
+                const selected = selectionBeforeReload;
+                selectionBeforeReload = null;
+                AirNavigation.restoreFileSelection(dt, selected);
+            });
             dt.on('draw.dt', drawAction);
 
             function drawAction() {
@@ -843,6 +851,7 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
                 if (dt.rows().count() === 0) {
                     $('#file_manager_list_container').addClass("d-none");
                     $('#upload_files_empty_container').removeClass("d-none");
+                    toggleToolbars();
                     return;
                 }
                 $('#upload_files_empty_container').addClass("d-none");
@@ -1645,7 +1654,7 @@ setInterval(function(){if(document.hidden||!window.jQuery||!jQuery.fn.dataTable.
                         if(!state._bInitComplete||(state.jqXHR&&state.jqXHR.readyState!==4))continue;
                         const target=new URL(table.ajax.url(),location.origin);
                         if((target.searchParams.get('path')||'/').replace(/\/$/,'')!==decodeURIComponent(directory).replace(/\/$/,''))continue;
-                        table.clear().rows.add(rows).draw(false);
+                        view.AirNavigation.replaceFileRows(table,rows);
                     }catch{}}
                 }catch{}
             }

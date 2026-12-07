@@ -36,9 +36,10 @@ test('directory listeners receive fresh data after mutation clears cache',async(
 });
 test('moving B into preloaded A updates A before the move finishes',async()=>{
  let destination=[],finished=false;const owner={dataset:{airOwner:'test'}};
- const targetTable={settings:()=>[{_bInitComplete:true}],ajax:{url:()=>'/web/client/dirs?path=%2FA'},clear(){destination=[];return this},rows:{add(rows){destination=rows;return {draw(){}}}}};
+ const targetTable={settings:()=>[{_bInitComplete:true}],ajax:{url:()=>'/web/client/dirs?path=%2FA'}};
  const targetJQuery=()=>({DataTable:()=>targetTable});targetJQuery.fn={dataTable:{isDataTable:()=>true}};
- const parent={document:{body:owner,querySelectorAll:()=>[{contentWindow:{document:{body:owner},jQuery:targetJQuery}}]}};
+ const target={document:{body:owner},jQuery:targetJQuery,AirNavigation:{replaceFileRows(table,rows){assert.equal(table,targetTable);destination=rows}}};
+ const parent={document:{body:owner,querySelectorAll:()=>[{contentWindow:target}]}};
  const $=()=>({addClass(){},text(){},prop(){}});
  const ctx={Array,Set,URL,encodeURIComponent,decodeURIComponent,$,location:{origin:'http://nas'},document:{body:owner},AbortSignal,window:{AirI18n:{t:x=>x},parent,AirNavigation:{cache:{clear(){}}}},fetch:async()=>({ok:true,json:async()=>[{meta:'2_B'}]}),airCurrentDir:()=>'%2F',checkMoveCopyItems:x=>x,clearTimeout(){},setTimeout(){},clearLoading(){},airSetFilesBusy(){},airReloadFilesContent(){assert.equal(destination[0].meta,'2_B');finished=true},KTApp:{hidePageLoading(){}},CheckExist:{fire:async()=>({data:[]})},axios:{post:async()=>({data:{message:'task'}})},taskStatusWaiter:{wait:async()=>({status:200})}};
  vm.runInNewContext(moveSource,ctx);ctx.doMove([{targetDir:'%2FA',sourceName:'B',targetName:'B'}]);await new Promise(r=>setImmediate(r));assert.ok(finished);assert.equal(destination.length,1);
