@@ -221,7 +221,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 <script src="{{.StaticURL}}/air-recycle.js?v=20261022-mobile16"></script>
 <script src="{{.StaticURL}}/air-settings.js?v=20261016-en2"></script>
 <script src="{{.StaticURL}}/air-capacity.js?v=20261018-i18n-audit1"></script>
-<script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}} src="{{.StaticURL}}/air-transfers.js?v=20261018-i18n-audit1"></script>
+<script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}} src="{{.StaticURL}}/air-transfers.js?v=20261208-browser-download"></script>
 {{if .ShareOwner}}<script src="{{.StaticURL}}/air-background.js?v=20261203-upload1"></script>{{end}}
 <script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}}>AirTransfers.configure({share:{{if .ShareOwner}}true{{else}}false{{end}},manifestURL:'{{if .ShareOwner}}{{.DownloadURL}}{{end}}'.replace(/partial$/,'manifest'),enabled:{{if .FileURL}}true{{else}}false{{end}},owner:{{if .ShareOwner}}'share:{{.DownloadURL}}'{{else}}'{{.LoggedUser.Username}}'{{end}},csrf:'{{.CSRFToken}}',progressURL:'{{.ProfileURL}}'.replace(/\/profile$/,'/download-progress'),pingURL:'{{.PingURL}}'});</script>
 
@@ -1993,8 +1993,9 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
             validateStatus: function (status) {
                 return status == 201;
             }
-            }).then(function (response) {
-                location.reload();
+            }).then(function () {
+                hideCreateNewFolder(0);
+                airReloadFilesContent();
             }).catch(function (error) {
                 let errorMessage = "";
                 if (error && error.response) {
@@ -2015,6 +2016,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
                 }
                 setI18NData(errTxtEl, errorMessage);
                 errDivEl.removeClass("d-none");
+            }).finally(function () {
                 submitButton.removeAttribute('data-kt-indicator');
                 submitButton.disabled = false;
                 cancelButton.disabled = false;

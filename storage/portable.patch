@@ -277,7 +277,7 @@ diff --git a/internal/httpd/server.go b/internal/httpd/server.go
 index 62d6f80..62700b3 100644
 --- a/internal/httpd/server.go
 +++ b/internal/httpd/server.go
-@@ -270,7 +270,12 @@ func (s *httpdServer) handleWebClientLoginPost(w http.ResponseWriter, r *http.Re
+@@ -270,7 +270,24 @@ func (s *httpdServer) handleWebClientLoginPost(w http.ResponseWriter, r *http.Re
  		return
  	}
  
@@ -289,6 +289,18 @@ index 62d6f80..62700b3 100644
 +		user, err = dataprovider.CheckUserAndPass(loginUsername, password, ipAddr, protocol)
 +	}
  	if err != nil {
++		if s.enableWebAdmin && !s.binding.isWebAdminLoginFormDisabled() &&
++			(errors.Is(err, dataprovider.ErrInvalidCredentials) || errors.Is(err, util.ErrNotFound)) {
++			admin, adminErr := dataprovider.CheckAdminAndPass(username, strings.TrimSpace(password), ipAddr)
++			if adminErr == nil {
++				s.loginAdmin(w, r, &admin, false, s.renderClientLoginPage, ipAddr)
++				return
++			}
++			if errors.Is(err, util.ErrNotFound) && !errors.Is(adminErr, util.ErrNotFound) {
++				err = adminErr
++			}
++		}
++
  		updateLoginMetrics(&user, dataprovider.LoginMethodPassword, ipAddr, err, r)
  		s.renderClientLoginPage(w, r,
 @@ -1583,6 +1588,9 @@ func (s *httpdServer) setupWebClientRoutes() {

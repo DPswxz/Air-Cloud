@@ -20,9 +20,24 @@ window.AirTransfers={
  upload(info){if(!state||state.type!=='upload')return;Object.assign(state,info);text('air-transfer-state',window.AirI18n.format("上传中 · 第 {index}/{count} 个 · 已完成 {done} 个",{index:info.index,count:info.count,done:info.done}));text('air-transfer-name',info.name);const current=info.confirmed?100:info.fileTotal>0?Math.min(100,info.fileBytes/info.fileTotal*100):0;text('air-transfer-file-percent',current.toFixed(1)+'%');panel.querySelector('#air-transfer-file-bar').style.width=current+'%';render();if(state.bytes>=state.total&&state.done<state.count)text('air-transfer-note',window.AirI18n.t("数据已发送，正在等待服务器确认保存。"));},
  finishUpload(failed,done,count){finish(failed,failed?window.AirI18n.t("上传未完成 · 已成功 ")+done+'/'+count+window.AirI18n.t(" 个"):window.AirI18n.t("上传完成 · ")+done+window.AirI18n.t(" 个文件"));text('air-transfer-note',failed?window.AirI18n.t("未完成的文件可重新加入队列上传。"):window.AirI18n.t("文件已保存到 Air Cloud。"));},
  async downloadBatch(url,files,csrf){if(files.length===1&&window.jQuery?.fn.dataTable.isDataTable('#file_manager_list')){const row=jQuery('#file_manager_list').DataTable().rows().data().toArray().find(row=>row.name===files[0]);if(row&&String(row.type||row.meta?.split('_')[0])==='2')return this.downloadFile(row.url,row.name,row.size)}const engine=downloadEngine();if(engine)return engine.enqueueDownloads({owner:config.owner,url,files,csrf});
- if(!config.enabled){submit(url,files,csrf);return;}const targetManifest=new URL(config.progressURL.replace(/download-progress$/,'download-manifest'),location.origin);targetManifest.searchParams.set('path',new URL(url,location.href).searchParams.get('path')||'/');
- const manifestResponse=await fetch(targetManifest,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({_form_token:csrf,files:JSON.stringify(files)})});if(!manifestResponse.ok){alert(window.AirI18n.t("无法准备下载，请重新登录或缩小选择范围"));return}const manifest=await manifestResponse.json();for(const file of manifest.files){await this.downloadFile(file.url,file.name,file.size);while(state?.active)await new Promise(resolve=>setTimeout(resolve,500))}return;},
- async downloadFile(url,name,size){const engine=window.AirCloudTransfers||(window.parent!==window?window.parent.AirCloudTransfers:null);if(engine)return engine.enqueueFile({owner:config.owner,url:new URL(url,location.href).href,name,size,csrf:config.csrf});alert(window.AirI18n.t("下载服务尚未就绪，请刷新后重试。"))}
+ submit(url,files,csrf);},
+ async downloadFile(url,name,size){
+  const target=new URL(url,location.href);
+  const engine=window.AirCloudTransfers||(window.parent!==window?window.parent.AirCloudTransfers:null);
+  if(engine)return engine.enqueueFile({owner:config.owner,url:target.href,name,size,csrf:config.csrf});
+  if(target.origin!==location.origin||!target.pathname.startsWith('/web/client/')){
+   alert(window.AirI18n.t("请求地址无效"));
+   return;
+  }
+  target.searchParams.set('air_raw','1');
+  const link=document.createElement('a');
+  link.href=target.href;
+  link.download=name;
+  link.hidden=true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+ }
 };
 window.addEventListener('air:languagechange',()=>{if(!state||!panel)return;text('air-transfer-title',window.AirI18n.t(state.type==='upload'?'批量上传':'文件下载'));render()});
 window.addEventListener('beforeunload',event=>{if(state?.active&&state.type==='upload'){event.preventDefault();event.returnValue=''}});

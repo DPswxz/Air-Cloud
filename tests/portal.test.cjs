@@ -17,9 +17,13 @@ before(async () => {
   base=`http://127.0.0.1:${portal.address().port}`;
 });
 after(async()=>{await Promise.all([new Promise(r=>portal.close(r)),new Promise(r=>mock.close(r))]);});
-test('landing page has setup, client and corresponding source links', async()=>{
-  const r=await fetch(base); assert.equal(r.status,200); const body=await r.text();
-  for(const link of ['/web/admin/','/web/client/','https://github.com/drakkan/sftpgo','https://github.com/DPswxz/Air-Cloud']) assert.ok(body.includes(link));
+test('the home page opens the shared login form', async () => {
+  for (const method of ['GET', 'HEAD']) {
+    const response = await fetch(base, { method, redirect: 'manual' });
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), '/web/client/login');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  }
 });
 test('backend health failures are reported',async()=>{
   assert.equal((await fetch(base+'/healthz')).status,200);

@@ -7,7 +7,6 @@ const upstream = new URL(process.env.NAS_UPSTREAM || 'http://storage:8080');
 if (upstream.protocol !== 'http:') throw new Error('NAS_UPSTREAM must use the internal HTTP network');
 const dav = new URL(process.env.NAS_DAV_UPSTREAM || 'http://storage:8090');
 if (dav.protocol !== 'http:') throw new Error('NAS_DAV_UPSTREAM must use the internal HTTP network');
-const home = fs.readFileSync(path.join(__dirname, 'index.html'));
 const logo = fs.readFileSync(path.join(__dirname, 'logo.svg'));
 const accounts=require('./account-switcher.cjs').createAccounts({directory:process.env.NAS_ACCOUNTS_DIR||require('node:path').join(require('node:os').homedir(),'.air-cloud-accounts'),upstream:()=>upstream.origin,secure:req=>identity(req).protocol==='https',address:req=>identity(req).address});
 const server = http.createServer(async (req, res) => {
@@ -28,7 +27,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname === '/' || pathname === '/logo.svg') {
     if (!['GET', 'HEAD'].includes(req.method)) return send(405, 'text/plain', 'Method not allowed');
-    return send(200, pathname === '/' ? 'text/html; charset=utf-8' : 'image/svg+xml', pathname === '/' ? home : logo);
+    if (pathname === '/') {
+      res.writeHead(302, { Location: '/web/client/login', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    return send(200, 'image/svg+xml', logo);
   }
   const shortShare = /^\/([A-Za-z0-9_-]{1,64})$/.exec(pathname);
   const reserved = new Set(['web','api','static','healthz','nas-login','lan-check']);

@@ -7,6 +7,7 @@ import (
 )
 
 var nasBackupNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.zip$`)
+var nasBackupDrivePrefixRe = regexp.MustCompile(`^[A-Za-z]:`)
 
 // nasBackupValidName accepts only plain archive names so request data can never choose a path.
 func nasBackupValidName(name string) bool {
@@ -26,7 +27,7 @@ func nasBackupInside(root, candidate string) bool {
 // (absolute, drive-relative, reserved names or ".." components) are rejected.
 func nasBackupTarget(root, rel string) (string, bool) {
 	rel = strings.TrimSuffix(rel, "/")
-	if rel == "" || strings.ContainsRune(rel, '\\') || strings.ContainsRune(rel, 0) {
+	if rel == "" || strings.ContainsRune(rel, '\\') || strings.ContainsRune(rel, 0) || nasBackupDrivePrefixRe.MatchString(rel) {
 		return "", false
 	}
 	local := filepath.FromSlash(rel)
