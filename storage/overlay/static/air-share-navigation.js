@@ -9,7 +9,14 @@ function createCache({load,onUpdate=()=>{},onFailure=()=>{},now=Date.now,limit=3
  function prefetch(path){const entry=entries.get(path);if(pending.has(path)||queue.includes(path)||queue.length>=32||(entry&&now()-entry.time<3000))return;queue.push(path);pump()}
  return {read,verify,prefetch,clear,stats:()=>({directories:entries.size,bytes,pending:pending.size,queued:queue.length})};
 }
-if(typeof module==='object'&&module.exports){module.exports={createCache};return}
+// Directory JSON may contain a server-root preview path. Match only this share.
+function previewHref(href, dirs) {
+ const match = dirs.pathname.match(/^(.+?)\/web\/client\/pubshares\/[^/]+\/dirs$/);
+ if (!match || typeof href !== 'string') return href;
+ const path = dirs.pathname.slice(match[1].length).replace(/\/dirs$/, '/preview');
+ return href.split(/[?#]/, 1)[0] === path ? match[1] + href : href;
+}
+if(typeof module==='object'&&module.exports){module.exports={createCache,previewHref};return}
 const config=window.AirShareNavigationConfig;if(!config||!window.jQuery)return;const $=jQuery,files=new URL(config.files,location.origin),dirs=new URL(config.dirs,location.origin),initialPathname=location.pathname;
 if(files.origin!==location.origin||dirs.origin!==location.origin)return;
 let table,current=new URL(location.href).searchParams.get('path')||'/',serial=0,errorBox;
@@ -24,7 +31,14 @@ function updateNavigation(){const bar=document.querySelector('[data-kt-filemanag
  for(const form of document.querySelectorAll('form[action]')){const url=new URL(form.action,location.origin);if(url.pathname===files.pathname&&url.searchParams.has('path')){url.searchParams.set('path',current);form.action=url.href}}
 }
 async function navigate(url,push=true){const next=url.searchParams.get('path')||'/',epoch=++serial,container=document.getElementById('file_manager_list_container');container?.setAttribute('aria-busy','true');if(errorBox)errorBox.hidden=true;try{const rows=await cache.read(next);if(epoch!==serial)return;current=next;config.setPath(current);url.searchParams.delete('_');if(push)history.pushState({airShareDirectory:true},'',url.pathname+url.search);table.rows().deselect();table.search('');const search=document.querySelector('[data-kt-filemanager-table-filter="search"]');if(search)search.value='';table.ajax.url(directoryURL(current));table.clear().rows.add(rows).draw();const selectAll=document.getElementById('select_checkbox');if(selectAll)selectAll.checked=false;updateNavigation();warm(rows)}catch{if(epoch===serial){showError();if(!push){const previous=new URL(files);previous.searchParams.set('path',current);history.replaceState({},'',previous.pathname+previous.search)}}}finally{if(epoch===serial)container?.removeAttribute('aria-busy')}}
-function mount(){table=$('#file_manager_list').DataTable();errorBox=document.createElement('p');errorBox.className='air-share-navigation-error';errorBox.setAttribute('role','alert');errorBox.hidden=true;document.querySelector('[data-kt-filemanager-table-nav-bar="base"]')?.parentElement.after(errorBox);updateNavigation();warm(table.rows().data().toArray());window.AirNavigation?.cache.onClear(()=>cache.clear());document.addEventListener('click',event=>{if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;const next=target(event.target.closest?.('a[href]'));if(!next)return;event.preventDefault();navigate(next.url)});for(const name of ['pointerover','focusin'])document.addEventListener(name,event=>{const next=target(event.target.closest?.('a[href]'));if(next&&!navigator.connection?.saveData)cache.prefetch(next.path)},{passive:true});window.addEventListener('popstate',()=>{if([files.pathname,initialPathname].includes(location.pathname))navigate(new URL(location.href),false)})}
+function fixPreviewLinks() {
+ for (const link of document.querySelectorAll('#file_manager_list a.air-share-preview-icon[href]')) {
+  const href = link.getAttribute('href');
+  const fixed = previewHref(href, dirs);
+  if (fixed !== href) link.setAttribute('href',fixed);
+ }
+}
+function mount(){table=$('#file_manager_list').DataTable();table.on('draw.dt.airSharePreview',fixPreviewLinks);fixPreviewLinks();errorBox=document.createElement('p');errorBox.className='air-share-navigation-error';errorBox.setAttribute('role','alert');errorBox.hidden=true;document.querySelector('[data-kt-filemanager-table-nav-bar="base"]')?.parentElement.after(errorBox);updateNavigation();warm(table.rows().data().toArray());window.AirNavigation?.cache.onClear(()=>cache.clear());document.addEventListener('click',event=>{if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;const next=target(event.target.closest?.('a[href]'));if(!next)return;event.preventDefault();navigate(next.url)});for(const name of ['pointerover','focusin'])document.addEventListener(name,event=>{const next=target(event.target.closest?.('a[href]'));if(next&&!navigator.connection?.saveData)cache.prefetch(next.path)},{passive:true});window.addEventListener('popstate',()=>{if([files.pathname,initialPathname].includes(location.pathname))navigate(new URL(location.href),false)})}
 function init(){const node=document.getElementById('file_manager_list');if(!node)return;if($.fn.dataTable.isDataTable(node))mount();else $(node).one('init.dt.airShareNavigation',mount)}
 setInterval(()=>{if(table&&!document.hidden&&!table.rows({selected:true}).count())cache.verify(current).catch(()=>{})},10000);
 window.AirShareNavigation={cache,uploadBase:()=>dirs.pathname.replace(/\/dirs$/,'')+'/'+encodeURIComponent(current)};

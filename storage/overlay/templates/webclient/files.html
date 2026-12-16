@@ -213,10 +213,10 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
 {{- define "extra_js"}}
 <script src="{{.StaticURL}}/air-text-codec.js?v=20261020-encoding1"></script>
 <script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}}>let airCurrentDirectory='{{.CurrentDir}}';function airCurrentDir(){return airCurrentDirectory;}{{if .ShareOwner}}window.AirShareNavigationConfig={dirs:'{{.DirsURL}}',files:'{{.FilesURL}}',setPath(path){airCurrentDirectory=encodeURIComponent(path)}};{{end}}</script>
-{{if .ShareOwner}}<script defer src="{{.StaticURL}}/air-share-navigation.js?v=20261207-selection1"></script>{{end}}
+{{if .ShareOwner}}<script defer src="{{.StaticURL}}/air-share-navigation.js?v=20261216-share1"></script>{{end}}
 <script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}} src="{{.StaticURL}}/air-navigation.js?v=20261207-selection1"></script>
 <script src="{{.StaticURL}}/air-file-drop.js?v=20261019-drop1"></script>
-<script src="{{.StaticURL}}/air-file-actions.js?v=20261207-selection1"></script>
+<script src="{{.StaticURL}}/air-file-actions.js?v=20261216-preview1"></script>
 <script {{if .CSPNonce}}nonce="{{.CSPNonce}}"{{end}}>window.AirRecycleConfig={csrf:'{{.CSRFToken}}'};</script>
 <script src="{{.StaticURL}}/air-recycle.js?v=20261022-mobile16"></script>
 <script src="{{.StaticURL}}/air-settings.js?v=20261016-en2"></script>
@@ -945,7 +945,7 @@ explicit grant from the SFTPGo Team (support@sftpgo.com).
         {{end}}
         function openInlinePreview(url,name){
             const target=new URL(url,location.origin);if(target.origin!==location.origin)return;
-            target.searchParams.set('air_raw','1');target.searchParams.set('air_frame','1');target.searchParams.set('air_editor_only','1');
+            target.searchParams.delete('air_raw');target.searchParams.set('air_frame','1');target.searchParams.set('air_editor_only','1');
             const dialog=document.createElement('dialog');dialog.className='air-inline-preview air-preview-loading';
             const loading=document.createElement('div');loading.className='air-inline-loading';loading.setAttribute('role','status');loading.textContent=window.AirI18n.t('加载中…');
             const header=document.createElement('header'),title=document.createElement('strong'),close=document.createElement('button'),view=document.createElement('iframe');

@@ -1,3 +1,95 @@
+// The gateway must prefix the editor HTML's asset URLs. Only raw file bytes use air_raw.
+(() => {
+  document.addEventListener('click', event => {
+    const link = event.target.closest?.('#file_manager_list a[data-air-inline-preview]');
+    if (!link || event.defaultPrevented || event.button !== 0) return;
+    const target = new URL(link.href, location.href);
+    if (target.origin !== location.origin || target.pathname !== '/cloud/web/client/editfile') return;
+    const row = window.jQuery?.('#file_manager_list').DataTable().row(link.closest('tr')).data();
+    if (!row || !target.searchParams.has('path')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    target.searchParams.delete('air_raw');
+    target.searchParams.set('air_frame','1');
+    target.searchParams.set('air_editor_only','1');
+    const dialog = document.createElement('dialog');
+    dialog.className = 'air-inline-preview air-preview-loading';
+    const header = document.createElement('header'), title = document.createElement('strong');
+    const close = document.createElement('button'), status = document.createElement('div');
+    const view = document.createElement('iframe');
+    title.textContent = view.title = row.name;
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label', AirI18n.t('关闭'));
+    status.className = 'air-inline-loading';
+    status.setAttribute('role','status');
+    view.style.colorScheme = document.documentElement.dataset.bsTheme === 'dark' ? 'dark' : 'light';
+    view.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms');
+    let timer, ready = false;
+    function finish() {
+      try {
+        if (view.contentWindow?.airEditorHasChanges?.() && !confirm(AirI18n.t('有未保存的修改，确定关闭？'))) return;
+      } catch { /* A failed navigation can leave an inaccessible error document. */ }
+      clearTimeout(timer);
+      window.removeEventListener('message', onReady);
+      dialog.close();
+      dialog.remove();
+    }
+    function reveal() {
+      if (!dialog.isConnected || ready) return;
+      try {
+        if (!view.contentWindow.cmView || view.contentWindow.location.pathname !== target.pathname) return;
+      } catch { return; }
+      ready = true;
+      clearTimeout(timer);
+      dialog.classList.remove('air-preview-loading');
+      status.remove();
+    }
+    function onReady(event) {
+      if (event.source === view.contentWindow && event.origin === location.origin &&
+          event.data?.type === 'air-editor-ready') {
+        if (view.contentWindow.cmView) reveal();
+        else if (view.contentDocument?.documentElement.hasAttribute('data-air-preview-ready')) {
+          // The editor itself offers encoding recovery when decoding fails.
+          ready = true;
+          clearTimeout(timer);
+          dialog.classList.remove('air-preview-loading');
+          status.remove();
+        }
+      }
+    }
+    function failed() {
+      if (!dialog.isConnected || ready) return;
+      clearTimeout(timer);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = AirI18n.t('重试');
+      retry.onclick = load;
+      status.replaceChildren(AirI18n.t('预览未就绪，请重试。'), retry);
+    }
+    function load() {
+      status.textContent = AirI18n.t('加载中…');
+      timer = setTimeout(failed, 30000);
+      view.src = target.href;
+    }
+    view.onload = () => {
+      try {
+        const path = view.contentWindow.location.pathname;
+        if (view.contentWindow.location.href === 'about:blank') return;
+        if (path !== target.pathname || !view.contentDocument?.getElementById('editor') || !view.contentWindow.cm6) return failed();
+      } catch { return failed(); }
+      reveal();
+    };
+    close.onclick = finish;
+    dialog.addEventListener('cancel', event => {event.preventDefault(); finish();});
+    window.addEventListener('message', onReady);
+    header.append(title, close);
+    load();
+    dialog.append(header, view, status);
+    document.body.append(dialog);
+    dialog.showModal();
+  }, true);
+})();
 (()=>{function init(){const table=document.getElementById('file_manager_list');if(!table||!window.jQuery)return;const $=jQuery;if(!$.fn.dataTable.isDataTable(table)){$(table).one('init.dt.airActions',init);return}const dt=$(table).DataTable(),canRename=document.querySelector('.nas-files-card')?.dataset.canRename==='true';
 const rename=document.getElementById('air-rename-selected');if(rename)rename.onclick=e=>{e.preventDefault();const rows=dt.rows({selected:true}).data();if(rows.length===1)renameItem(rows[0].meta);else alert(window.AirI18n.t("请只选择一个文件或文件夹进行重命名。"))};
 const menu=document.createElement('div');
